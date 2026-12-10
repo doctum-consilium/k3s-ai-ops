@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Lint et tests unitaires
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+
+  policies:
+    name: Politiques OPA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer opa
+        run: |
+          curl -fsSL -o opa https://openpolicyagent.org/downloads/v1.23.2/opa_linux_amd64_static
+          chmod +x opa && sudo mv opa /usr/local/bin/opa
+      - run: opa test --v0-compatible src/k3s_ai_ops/security/policies/
+
+  e2e:
+    name: Bout en bout sur k3d
+    runs-on: ubuntu-latest
+    needs: tests
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/demo.yaml
+      MCP_URL: http://localhost:8080/mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: Installer k3d
+        run: curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | TAG=v5.9.0 bash
+      - name: Cluster, image et déploiement
+        run: ./scripts/demo-k3d.sh up
+      - name: Tests de bout en bout
+        run: |
+          kubectl -n k3s-ai-ops port-forward svc/k3s-ai-ops 8080:8080 >/dev/null 2>&1 &
+          sleep 3
+          uv run pytest tests/e2e -m e2e -q
+      - name: État du cluster en cas d'échec
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl -n k3s-ai-ops logs deployment/k3s-ai-ops --tail=200
