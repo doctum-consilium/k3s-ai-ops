@@ -1,0 +1,146 @@
+# Charges de démonstration, volontairement défectueuses.
+# À ne poser que sur un cluster jetable (k3d) : « legacy » est privilégié et
+# son ServiceAccount est administrateur du cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+---
+# Saine, mais réserve bien plus qu'elle ne consomme.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: api}
+  template:
+    metadata:
+      labels: {app: api}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+      containers:
+        - name: api
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: {cpu: 500m, memory: 256Mi}
+            limits: {memory: 512Mi}
+---
+# Plante au démarrage : CrashLoopBackOff.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crashy
+  namespace: demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: crashy}
+  template:
+    metadata:
+      labels: {app: crashy}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "echo 'Démarrage…'; echo 'Erreur : variable DATABASE_URL absente'; exit 1"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+---
+# Dépasse sa limite mémoire : OOMKilled.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: leaky
+  namespace: demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: leaky}
+  template:
+    metadata:
+      labels: {app: leaky}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "echo 'Chargement du cache en mémoire…'; tail /dev/zero"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+---
+# Demande plus de mémoire qu'aucun nœud n'en a : reste Pending.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: greedy
+  namespace: demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: greedy}
+  template:
+    metadata:
+      labels: {app: greedy}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sleep", "infinity"]
+          resources:
+            requests: {cpu: 10m, memory: 512Gi}
+---
+# Fonctionne, mais cumule les défauts de sécurité.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: legacy-admin
+  namespace: demo
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: demo-legacy-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: legacy-admin
+    namespace: demo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legacy
+  namespace: demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: legacy}
+  template:
+    metadata:
+      labels: {app: legacy}
+    spec:
+      serviceAccountName: legacy-admin
+      containers:
+        - name: web
+          image: nginx:latest
+          securityContext:
+            privileged: true

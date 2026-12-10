@@ -1,0 +1,8 @@
+.git
+.venv
+.kube
+tests
+docs
+deploy
+**/__pycache__
+audit.jsonl
