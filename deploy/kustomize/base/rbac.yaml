@@ -1,0 +1,58 @@
+# Droits du serveur k3s-ai-ops : le strict nécessaire.
+#   - lecture seule sur tout le cluster, SANS les Secrets ;
+#   - écriture limitée à deux verbes, et seulement dans les namespaces où un
+#     RoleBinding est posé (voir overlays/k3d/write-binding.yaml).
+# Ni delete, ni pods/exec, ni joker « * ». Vérifié par tests/unit/test_security.py.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k3s-ai-ops
+  namespace: k3s-ai-ops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k3s-ai-ops-read
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces", "nodes", "pods", "pods/log", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k3s-ai-ops-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k3s-ai-ops-read
+subjects:
+  - kind: ServiceAccount
+    name: k3s-ai-ops
+    namespace: k3s-ai-ops
+---
+# Modèle des droits d'écriture. Un ClusterRole seul ne donne rien : il faut un
+# RoleBinding dans chaque namespace ouvert à l'écriture.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k3s-ai-ops-write
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create", "patch"]
