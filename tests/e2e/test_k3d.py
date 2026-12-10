@@ -1,13 +1,18 @@
 """Test de bout en bout contre le cluster k3d de démonstration.
 
 Prérequis : `./scripts/demo-k3d.sh up`, puis un port-forward du service.
-    KUBECONFIG=.kube/demo.yaml MCP_URL=http://localhost:8080/mcp pytest tests/e2e -m e2e
+    MCP_URL=http://localhost:8080/mcp pytest tests/e2e -m e2e
+
+Le test n'utilise que le fichier .kube/demo.yaml du dépôt (ou celui que KUBECONFIG
+désigne), et refuse de tourner si le contexte n'est pas un cluster k3d. Il ne
+retombe jamais sur le kubeconfig de la personne qui le lance.
 """
 
 import asyncio
 import json
 import os
 import subprocess
+from pathlib import Path
 
 import httpx
 import pytest
@@ -22,9 +27,23 @@ MCP_URL = os.environ.get("MCP_URL", "http://localhost:8080/mcp")
 SERVICE_ACCOUNT = "system:serviceaccount:k3s-ai-ops:k3s-ai-ops"
 
 
+KUBECONFIG = os.environ.get("KUBECONFIG") or str(Path(__file__).parents[2] / ".kube" / "demo.yaml")
+
+
 def kubectl(*args: str) -> str:
-    result = subprocess.run(["kubectl", *args], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["kubectl", "--kubeconfig", KUBECONFIG, *args], capture_output=True, text=True, check=False
+    )
     return (result.stdout + result.stderr).strip()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def only_a_k3d_cluster():
+    context = kubectl("config", "current-context")
+    if not context.startswith("k3d-"):
+        pytest.exit(
+            f"refus : le contexte est « {context} », un cluster k3d est attendu", returncode=1
+        )
 
 
 def can_i(verb: str, resource: str, namespace: str | None = None) -> str:
