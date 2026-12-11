@@ -7,8 +7,11 @@ import os
 import sys
 from typing import Any
 
+import httpx2
 from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 
+from . import logs
 from .config import Settings
 from .llm.agent import Agent, Turn
 from .llm.client import LLM, OpenAICompatibleLLM
@@ -61,8 +64,18 @@ async def handle(agent: Agent, question: str, confirm: str) -> Turn:
     return turn
 
 
+def remote(url: str, token: str = "") -> Any:
+    """Cible d'un client MCP distant ; avec un jeton, chaque requête porte l'en-tête Bearer."""
+    if not token:
+        return url
+    http = httpx2.AsyncClient(
+        headers={"Authorization": f"Bearer {token}"}, timeout=httpx2.Timeout(30, read=300)
+    )
+    return streamable_http_client(url, http_client=http)
+
+
 async def run_agent(settings: Settings, url: str | None, questions: list[str] | None, confirm: str):
-    target: Any = url or build_server(build_ops(settings))
+    target: Any = remote(url, settings.mcp_auth_token) if url else build_server(build_ops(settings))
     async with Client(target) as client:
         agent = Agent(build_llm(settings), client)
         if questions is not None:
@@ -94,18 +107,29 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.command == "demo":
-        os.environ.update(KUBE_MODE="fake", LLM_MODE="mock", WRITE_NAMESPACES="demo")
+        os.environ.update(
+            KUBE_MODE="fake", LLM_MODE="mock", WRITE_NAMESPACES="demo", LOG_NAMESPACES="demo"
+        )
         asyncio.run(run_agent(Settings(), None, DEMO_QUESTIONS, "oui"))
         return
     settings = Settings()
     if args.command == "serve":
-        ops = build_ops(settings)
+        logs.configure(settings.log_format)
         if args.transport == "stdio":
-            build_server(ops).run("stdio")
+            # La sortie standard porte le protocole MCP : l'audit va sur la sortie d'erreur.
+            build_server(build_ops(settings)).run("stdio")
         else:
             import uvicorn
 
-            uvicorn.run(build_http_app(ops, settings), host=settings.host, port=settings.port)
+            ops = build_ops(settings, audit_stream=sys.stdout)
+            uvicorn.run(
+                build_http_app(ops, settings),
+                host=settings.host,
+                port=settings.port,
+                log_config=None,  # nos journaux JSON, pas le format d'uvicorn
+                access_log=False,  # les sondes écriraient une ligne toutes les 10 s
+                timeout_graceful_shutdown=10,  # SIGTERM : finir les requêtes en cours
+            )
     elif args.command == "ask":
         confirm = "oui" if args.yes else "non"
         asyncio.run(run_agent(settings, args.url, [args.question], confirm))

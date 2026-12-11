@@ -1,8 +1,9 @@
-# Droits du serveur k3s-ai-ops : le strict nécessaire.
-#   - lecture seule sur tout le cluster, SANS les Secrets ;
-#   - écriture limitée à deux verbes, et seulement dans les namespaces où un
-#     RoleBinding est posé (voir overlays/k3d/write-binding.yaml).
-# Ni delete, ni pods/exec, ni joker « * ». Vérifié par tests/unit/test_security.py.
+# Droits du serveur k3s-ai-ops en lecture seule : le strict nécessaire.
+#   - lecture sur tout le cluster, SANS les Secrets et SANS les logs ;
+#   - les logs (pods/log) ne s'ouvrent que par un RoleBinding posé dans chaque
+#     namespace listé dans LOG_NAMESPACES : deux barrières, le serveur et le cluster.
+# Aucun verbe d'écriture ici. Les droits d'écriture sont dans ../write, que seul un
+# overlay qui ouvre l'écriture inclut. Vérifié par tests/unit/test_manifests.py.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -15,7 +16,7 @@ metadata:
   name: k3s-ai-ops-read
 rules:
   - apiGroups: [""]
-    resources: ["namespaces", "nodes", "pods", "pods/log", "events"]
+    resources: ["namespaces", "nodes", "pods", "events"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "replicasets"]
@@ -43,16 +44,13 @@ subjects:
     name: k3s-ai-ops
     namespace: k3s-ai-ops
 ---
-# Modèle des droits d'écriture. Un ClusterRole seul ne donne rien : il faut un
-# RoleBinding dans chaque namespace ouvert à l'écriture.
+# Modèle du droit de lire les logs. Un ClusterRole seul ne donne rien : il faut un
+# RoleBinding dans chaque namespace dont les logs sont ouverts.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: k3s-ai-ops-write
+  name: k3s-ai-ops-logs
 rules:
-  - apiGroups: ["apps"]
-    resources: ["deployments", "statefulsets"]
-    verbs: ["patch"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["networkpolicies"]
-    verbs: ["create", "patch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]

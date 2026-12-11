@@ -25,6 +25,9 @@ class FakeKube:
 
     # --- lecture -----------------------------------------------------------------
 
+    def ping(self) -> bool:
+        return True
+
     def list_namespaces(self) -> list[str]:
         return list(self.namespaces)
 
@@ -41,6 +44,7 @@ class FakeKube:
         container: str | None = None,
         tail: int = 50,
         previous: bool = False,
+        limit_bytes: int | None = None,
     ) -> str:
         if (namespace, pod) not in self.logs:
             raise NotFoundError(f"Pod « {namespace}/{pod} » introuvable.")

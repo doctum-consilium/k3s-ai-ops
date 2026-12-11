@@ -4,10 +4,12 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
+import urllib3
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 
-from ..errors import InvalidRequestError, NotFoundError, OpsError
+from ..errors import ApiUnavailableError, InvalidRequestError, NotFoundError, OpsError
+from ..guardrails.limits import note_truncation
 from .gateway import WORKLOAD_KINDS, Container, Event, Node, Pod, SaBinding, Usage, Workload
 from .prometheus import p95_usage
 
@@ -31,42 +33,91 @@ def _translate[**P, T](fn: Callable[P, T]) -> Callable[P, T]:
             raise InvalidRequestError(
                 f"Refus de l'API Kubernetes ({exc.status} {exc.reason})."
             ) from exc
+        except (urllib3.exceptions.HTTPError, OSError) as exc:
+            raise ApiUnavailableError(
+                "L'API Kubernetes n'a pas répondu dans le délai (KUBE_TIMEOUT_SECONDS)."
+            ) from exc
 
     return wrapper
 
 
 class RealKube:
-    def __init__(self, prometheus_url: str = "") -> None:
+    """Chaque appel porte un délai ; chaque liste est lue par pages et plafonnée."""
+
+    def __init__(
+        self,
+        prometheus_url: str = "",
+        timeout: float = 10,
+        page_size: int = 100,
+        max_objects: int = 1000,
+        max_connections: int = 4,
+    ) -> None:
         try:
             config.load_incluster_config()
         except config.ConfigException:
             config.load_kube_config()
-        self.core = client.CoreV1Api()
-        self.apps = client.AppsV1Api()
-        self.net = client.NetworkingV1Api()
-        self.rbac = client.RbacAuthorizationV1Api()
-        self.custom = client.CustomObjectsApi()
+        configuration = client.Configuration.get_default_copy()
+        configuration.retries = 1  # pas de rafale de relances sur une API déjà lente
+        configuration.connection_pool_maxsize = max_connections
+        self.api = client.ApiClient(configuration)
+        self.core = client.CoreV1Api(self.api)
+        self.apps = client.AppsV1Api(self.api)
+        self.net = client.NetworkingV1Api(self.api)
+        self.rbac = client.RbacAuthorizationV1Api(self.api)
+        self.custom = client.CustomObjectsApi(self.api)
+        self.version = client.VersionApi(self.api)
         self.prometheus_url = prometheus_url
+        self.timeout = timeout
+        self.page_size = page_size
+        self.max_objects = max_objects
+
+    def _list(self, what: str, call: Callable[..., Any], *args: Any) -> list[Any]:
+        """Lit une liste par pages (`limit`/`continue`) et s'arrête à `max_objects`."""
+        items: list[Any] = []
+        token = None
+        while True:
+            page = call(
+                *args,
+                limit=min(self.page_size, self.max_objects - len(items)),
+                _continue=token,
+                _request_timeout=self.timeout,
+            )
+            items.extend(page.items)
+            token = page.metadata._continue if page.metadata else None
+            if not token:
+                return items
+            if len(items) >= self.max_objects:
+                note_truncation(
+                    f"{what} : lecture arrêtée à {len(items)} objets (KUBE_MAX_OBJECTS)"
+                )
+                return items
+
+    def ping(self) -> bool:
+        try:
+            self.version.get_code(_request_timeout=min(self.timeout, 3))
+        except Exception:  # noqa: BLE001 — toute panne veut dire « pas prêt »
+            return False
+        return True
 
     # --- lecture -----------------------------------------------------------------
 
     @_translate
     def list_namespaces(self) -> list[str]:
-        return [ns.metadata.name for ns in self.core.list_namespace().items]
+        return [ns.metadata.name for ns in self._list("namespaces", self.core.list_namespace)]
 
     @_translate
     def list_pods(self, namespace: str | None = None) -> list[Pod]:
         items = (
-            self.core.list_namespaced_pod(namespace)
+            self._list("pods", self.core.list_namespaced_pod, namespace)
             if namespace
-            else self.core.list_pod_for_all_namespaces()
-        ).items
+            else self._list("pods", self.core.list_pod_for_all_namespaces)
+        )
         return [_pod(p) for p in items]
 
     @_translate
     def list_nodes(self) -> list[Node]:
         nodes = []
-        for n in self.core.list_node().items:
+        for n in self._list("nœuds", self.core.list_node):
             conditions = {c.type: c.status for c in n.status.conditions or []}
             allocatable = n.status.allocatable or {}
             nodes.append(
@@ -90,11 +141,16 @@ class RealKube:
         container: str | None = None,
         tail: int = 50,
         previous: bool = False,
+        limit_bytes: int | None = None,
     ) -> str:
         kwargs: dict[str, Any] = {"tail_lines": tail, "previous": previous}
         if container:
             kwargs["container"] = container
-        return self.core.read_namespaced_pod_log(pod, namespace, **kwargs)
+        if limit_bytes:
+            kwargs["limit_bytes"] = limit_bytes
+        return self.core.read_namespaced_pod_log(
+            pod, namespace, _request_timeout=self.timeout, **kwargs
+        )
 
     @_translate
     def list_events(self, namespace: str) -> list[Event]:
@@ -108,17 +164,17 @@ class RealKube:
                 count=e.count or 1,
                 last_seen=str(e.last_timestamp or e.event_time or ""),
             )
-            for e in self.core.list_namespaced_event(namespace).items
+            for e in self._list("événements", self.core.list_namespaced_event, namespace)
         ]
 
     @_translate
     def list_workloads(self, namespace: str) -> list[Workload]:
         return [
             _workload("Deployment", d)
-            for d in self.apps.list_namespaced_deployment(namespace).items
+            for d in self._list("deployments", self.apps.list_namespaced_deployment, namespace)
         ] + [
             _workload("StatefulSet", s)
-            for s in self.apps.list_namespaced_stateful_set(namespace).items
+            for s in self._list("statefulsets", self.apps.list_namespaced_stateful_set, namespace)
         ]
 
     @_translate
@@ -129,7 +185,7 @@ class RealKube:
             if kind == "Deployment"
             else self.apps.read_namespaced_stateful_set
         )
-        return _workload(kind, read(name, namespace))
+        return _workload(kind, read(name, namespace, _request_timeout=self.timeout))
 
     @_translate
     def usage(self, namespace: str) -> list[Usage]:
@@ -138,7 +194,7 @@ class RealKube:
         from .quantity import parse_cpu, parse_memory
 
         raw = self.custom.list_namespaced_custom_object(
-            "metrics.k8s.io", "v1beta1", namespace, "pods"
+            "metrics.k8s.io", "v1beta1", namespace, "pods", _request_timeout=self.timeout
         )
         return [
             Usage(
@@ -154,42 +210,44 @@ class RealKube:
 
     @_translate
     def list_network_policies(self, namespace: str) -> list[dict[str, Any]]:
-        api = client.ApiClient()
         return [
-            {"name": p.metadata.name, "spec": api.sanitize_for_serialization(p.spec)}
-            for p in self.net.list_namespaced_network_policy(namespace).items
+            {"name": p.metadata.name, "spec": self.api.sanitize_for_serialization(p.spec)}
+            for p in self._list(
+                "networkpolicies", self.net.list_namespaced_network_policy, namespace
+            )
         ]
 
     @_translate
     def list_sa_bindings(self) -> list[SaBinding]:
-        rules_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
-
-        def rules(kind: str, name: str, namespace: str) -> list[dict[str, Any]]:
-            key = (kind, name if kind == "ClusterRole" else f"{namespace}/{name}")
-            if key not in rules_cache:
-                try:
-                    role = (
-                        self.rbac.read_cluster_role(name)
-                        if kind == "ClusterRole"
-                        else self.rbac.read_namespaced_role(name, namespace)
-                    )
-                except ApiException:
-                    rules_cache[key] = []
-                else:
-                    rules_cache[key] = [
-                        {
-                            "apiGroups": r.api_groups or [],
-                            "resources": r.resources or [],
-                            "verbs": r.verbs or [],
-                        }
-                        for r in role.rules or []
-                    ]
-            return rules_cache[key]
+        # Quatre listes paginées, plutôt qu'une lecture par rôle référencé.
+        rules: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        roles = [
+            ("ClusterRole", r) for r in self._list("clusterroles", self.rbac.list_cluster_role)
+        ]
+        roles += [("Role", r) for r in self._list("roles", self.rbac.list_role_for_all_namespaces)]
+        for kind, role in roles:
+            scope = "" if kind == "ClusterRole" else role.metadata.namespace
+            rules[(kind, f"{scope}/{role.metadata.name}")] = [
+                {
+                    "apiGroups": r.api_groups or [],
+                    "resources": r.resources or [],
+                    "verbs": r.verbs or [],
+                }
+                for r in role.rules or []
+            ]
 
         bindings = []
-        cluster = [(b, True) for b in self.rbac.list_cluster_role_binding().items]
-        local = [(b, False) for b in self.rbac.list_role_binding_for_all_namespaces().items]
+        cluster = [
+            (b, True)
+            for b in self._list("clusterrolebindings", self.rbac.list_cluster_role_binding)
+        ]
+        local = [
+            (b, False)
+            for b in self._list("rolebindings", self.rbac.list_role_binding_for_all_namespaces)
+        ]
         for binding, cluster_wide in cluster + local:
+            ref = binding.role_ref
+            scope = "" if ref.kind == "ClusterRole" else binding.metadata.namespace or ""
             for subject in binding.subjects or []:
                 if subject.kind != "ServiceAccount":
                     continue
@@ -197,13 +255,9 @@ class RealKube:
                     SaBinding(
                         namespace=subject.namespace or binding.metadata.namespace or "",
                         service_account=subject.name,
-                        role=binding.role_ref.name,
+                        role=ref.name,
                         cluster_wide=cluster_wide,
-                        rules=rules(
-                            binding.role_ref.kind,
-                            binding.role_ref.name,
-                            binding.metadata.namespace or "",
-                        ),
+                        rules=rules.get((ref.kind, f"{scope}/{ref.name}"), []),
                     )
                 )
         return bindings
@@ -220,7 +274,14 @@ class RealKube:
             if kind == "Deployment"
             else self.apps.patch_namespaced_stateful_set
         )
-        call(name, namespace, patch, _content_type=_STRATEGIC, **_dry(dry_run))
+        call(
+            name,
+            namespace,
+            patch,
+            _content_type=_STRATEGIC,
+            _request_timeout=self.timeout,
+            **_dry(dry_run),
+        )
 
     @_translate
     def apply_network_policy(
@@ -228,7 +289,10 @@ class RealKube:
     ) -> str:
         name = manifest["metadata"]["name"]
         existing = {
-            p.metadata.name for p in self.net.list_namespaced_network_policy(namespace).items
+            p.metadata.name
+            for p in self._list(
+                "networkpolicies", self.net.list_namespaced_network_policy, namespace
+            )
         }
         if name in existing:
             # Fusion JSON : une clé absente garderait l'ancienne valeur, null la retire.
@@ -237,10 +301,13 @@ class RealKube:
                 namespace,
                 {"spec": {"ingress": None, "egress": None} | manifest["spec"]},
                 _content_type=_MERGE,
+                _request_timeout=self.timeout,
                 **_dry(dry_run),
             )
             return "updated"
-        self.net.create_namespaced_network_policy(namespace, manifest, **_dry(dry_run))
+        self.net.create_namespaced_network_policy(
+            namespace, manifest, _request_timeout=self.timeout, **_dry(dry_run)
+        )
         return "created"
 
 

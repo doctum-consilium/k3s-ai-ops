@@ -73,7 +73,11 @@ kubectl auth can-i get secrets --as=$SA -A          # no
 kubectl auth can-i delete pods --as=$SA -n demo     # no
 kubectl auth can-i patch deployments --as=$SA -n demo      # yes
 kubectl auth can-i patch deployments --as=$SA -n default   # no
+kubectl auth can-i get pods --subresource=log --as=$SA -n demo      # yes
+kubectl auth can-i get pods --subresource=log --as=$SA -n default   # no
 ```
+
+Les logs ne sont ouverts que dans `demo` : par le serveur (`LOG_NAMESPACES`) et par le cluster (RoleBinding).
 
 ## 4. Une écriture, en deux temps (60 s)
 
@@ -142,6 +146,7 @@ L'outil scale_workload a refusé : Error executing tool scale_workload: [namespa
 | Et s'il confirme tout seul ? | Avec l'agent fourni il ne peut pas : il n'a ni l'outil ni le jeton. Avec un autre client MCP, c'est le client qui doit demander l'accord. C'est écrit dans les limites du README. |
 | Pourquoi un faux LLM ? | Pour des tests déterministes et une démo sans GPU. Le client réel parle à toute API compatible OpenAI. |
 | Comment tout arrêter ? | `DRY_RUN=true`, ou vider `WRITE_NAMESPACES`, ou retirer le RoleBinding. Voir `docs/ROLLBACK.md`. |
+| Et sur un vrai cluster partagé ? | En lecture seule : aucun outil d'écriture exposé, logs fermés, charge bornée sur l'API, jeton d'accès. `./scripts/demo-k3d.sh readonly` le montre sur ce cluster. Voir `docs/PRODUCTION.md`. |
 
 ## Après
 

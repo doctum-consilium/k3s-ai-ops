@@ -1,18 +1,13 @@
-"""Test de bout en bout contre le cluster k3d de démonstration.
+"""Test de bout en bout contre le cluster k3d de démonstration, écriture ouverte dans « demo ».
 
 Prérequis : `./scripts/demo-k3d.sh up`, puis un port-forward du service.
     MCP_URL=http://localhost:8080/mcp pytest tests/e2e -m e2e
 
-Le test n'utilise que le fichier .kube/demo.yaml du dépôt (ou celui que KUBECONFIG
-désigne), et refuse de tourner si le contexte n'est pas un cluster k3d. Il ne
-retombe jamais sur le kubeconfig de la personne qui le lance.
+La garde contre tout cluster qui n'est pas k3d est dans conftest.py.
 """
 
 import asyncio
 import json
-import os
-import subprocess
-from pathlib import Path
 
 import httpx
 import pytest
@@ -21,42 +16,9 @@ from mcp import Client
 from k3s_ai_ops.llm.agent import tool_result
 from k3s_ai_ops.registry import ALLOWLIST
 
+from .conftest import BASE_URL, MCP_URL, call, can_i, jsonpath, kubectl
+
 pytestmark = pytest.mark.e2e
-
-MCP_URL = os.environ.get("MCP_URL", "http://localhost:8080/mcp")
-SERVICE_ACCOUNT = "system:serviceaccount:k3s-ai-ops:k3s-ai-ops"
-
-
-KUBECONFIG = os.environ.get("KUBECONFIG") or str(Path(__file__).parents[2] / ".kube" / "demo.yaml")
-
-
-def kubectl(*args: str) -> str:
-    result = subprocess.run(
-        ["kubectl", "--kubeconfig", KUBECONFIG, *args], capture_output=True, text=True, check=False
-    )
-    return (result.stdout + result.stderr).strip()
-
-
-@pytest.fixture(scope="session", autouse=True)
-def only_a_k3d_cluster():
-    context = kubectl("config", "current-context")
-    if not context.startswith("k3d-"):
-        pytest.exit(
-            f"refus : le contexte est « {context} », un cluster k3d est attendu", returncode=1
-        )
-
-
-def can_i(verb: str, resource: str, namespace: str | None = None) -> str:
-    scope = ["-n", namespace] if namespace else ["--all-namespaces"]
-    return kubectl("auth", "can-i", verb, resource, f"--as={SERVICE_ACCOUNT}", *scope)
-
-
-def jsonpath(kind: str, name: str, path: str, namespace: str = "demo") -> str:
-    return kubectl("-n", namespace, "get", kind, name, "-o", f"jsonpath={path}")
-
-
-async def call(client: Client, tool: str, **args):
-    return tool_result(await client.call_tool(tool, args))
 
 
 async def confirmed(client: Client, tool: str, **args) -> dict:
@@ -99,10 +61,18 @@ async def test_server_exposes_exactly_the_allowlist():
 
 
 async def test_diagnosis_finds_the_planted_failures():
+    wanted = {"CRASH_LOOP", "OOM_KILLED", "PENDING_UNSCHEDULABLE"}
+    found: set[str] = set()
     async with Client(MCP_URL) as client:
-        report = await call(client, "diagnose_namespace", namespace="demo")
-    found = {f["code"] for f in report["findings"]}
-    assert {"CRASH_LOOP", "OOM_KILLED", "PENDING_UNSCHEDULABLE"} <= found
+        # Une panne en boucle ne se voit qu'après deux redémarrages : sur une machine
+        # rapide, le test arrivait parfois avant. On attend donc l'état voulu, 3 min au plus.
+        for _ in range(36):
+            report = await call(client, "diagnose_namespace", namespace="demo")
+            found = {f["code"] for f in report["findings"]}
+            if wanted <= found:
+                break
+            await asyncio.sleep(5)
+    assert wanted <= found
     assert any("DATABASE_URL" in logs for logs in report["logs"].values())
 
 
@@ -225,9 +195,39 @@ async def test_audit_log_is_in_the_tool_and_in_the_pod_logs():
     assert f'"id": "{last_write["id"]}"' in pod_logs
 
 
-def test_health_and_metrics():
-    base = MCP_URL.removesuffix("/mcp")
-    assert httpx.get(f"{base}/healthz").json() == {
-        "status": "ok", "dry_run": False, "kube_mode": "real",
+def test_health_readiness_version_and_metrics():
+    assert httpx.get(f"{BASE_URL}/healthz").json() == {
+        "status": "ok", "dry_run": False, "kube_mode": "real", "read_only": False,
     }  # fmt: skip
-    assert "k3s_ai_ops_tool_calls_total" in httpx.get(f"{base}/metrics").text
+    assert httpx.get(f"{BASE_URL}/readyz").json() == {"status": "ok"}
+    assert httpx.get(f"{BASE_URL}/version").json()["read_only"] is False
+    metrics = httpx.get(f"{BASE_URL}/metrics").text
+    assert "k3s_ai_ops_tool_calls_total" in metrics
+    assert "k3s_ai_ops_tool_duration_seconds_count" in metrics
+
+
+# --- logs : ouverts dans « demo » seulement, par le serveur et par le cluster ------------------
+
+
+def test_service_account_reads_logs_only_where_a_binding_opens_them():
+    assert can_i("get", "pods/log", "demo") == "yes"
+    assert can_i("get", "pods/log", "default") == "no"
+    assert can_i("get", "pods/log", "kube-system") == "no"
+
+
+async def test_logs_outside_log_namespaces_are_refused_and_audited():
+    pod = kubectl("-n", "kube-system", "get", "pods", "-o", "jsonpath={.items[0].metadata.name}")
+    async with Client(MCP_URL) as client:
+        refused = await client.call_tool("get_logs", {"namespace": "kube-system", "pod": pod})
+        entries = (await call(client, "read_audit_log", limit=5))["entries"]
+    assert refused.is_error and "logs_refuses" in tool_result(refused)["error"]
+    assert any(e["tool"] == "get_logs" and e.get("error") == "logs_refuses" for e in entries)
+
+
+async def test_logs_in_the_opened_namespace_are_returned():
+    pod = kubectl(
+        "-n", "demo", "get", "pods", "-l", "app=api", "-o", "jsonpath={.items[0].metadata.name}"
+    )
+    async with Client(MCP_URL) as client:
+        result = await call(client, "get_logs", namespace="demo", pod=pod, tail=5)
+    assert "error" not in result and isinstance(result["logs"], str)

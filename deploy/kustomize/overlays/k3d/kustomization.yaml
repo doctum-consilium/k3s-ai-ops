@@ -1,14 +1,31 @@
+# Démo sur k3d : écriture et logs ouverts dans le namespace « demo », et seulement là.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../base
+  - ../../write
   - ../../../demo
   - write-binding.yaml
+  - logs-binding.yaml
 patches:
   - target:
       kind: Deployment
       name: k3s-ai-ops
     patch: |-
-      - op: replace
-        path: /spec/template/spec/containers/0/env/2/value
-        value: demo
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: k3s-ai-ops
+      spec:
+        template:
+          spec:
+            containers:
+              - name: server
+                env:
+                  - name: WRITE_NAMESPACES
+                    value: demo
+                  - name: LOG_NAMESPACES
+                    value: demo
+                  # Les tests de bout en bout enchaînent les appels sans pause.
+                  - name: RATE_LIMIT_PER_MINUTE
+                    value: "1200"

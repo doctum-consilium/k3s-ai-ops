@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k3s-ai-ops
+  namespace: k3s-ai-ops
+spec:
+  replicas: 1
+  template:
+    spec:
+      priorityClassName: k3s-ai-ops-low
+      containers:
+        - name: server
+          imagePullPolicy: IfNotPresent
+          env:
+            # Lecture seule : ne pas renseigner WRITE_NAMESPACES.
+            - name: WRITE_NAMESPACES
+              value: ""
+            # À adapter : namespaces que l'assistant ne doit jamais lire.
+            - name: DENY_NAMESPACES
+              value: "kube-system"
+            # À adapter : namespaces dont les logs sont lisibles. Vide = aucun.
+            - name: LOG_NAMESPACES
+              value: ""
+            # Jeton Bearer exigé sur /mcp, /metrics et /version. Le Secret est créé
+            # à la main, hors du dépôt (voir docs/PRODUCTION.md) : sans lui, le pod
+            # ne démarre pas.
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: k3s-ai-ops-auth
+                  key: token
+          resources:
+            requests:
+              cpu: 25m
+              memory: 96Mi
+            limits:
+              cpu: 250m
+              memory: 192Mi

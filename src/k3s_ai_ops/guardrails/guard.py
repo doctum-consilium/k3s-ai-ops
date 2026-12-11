@@ -4,6 +4,9 @@ Ordre des contrôles pour une écriture :
   1. liste blanche (registry)        4. jeton de confirmation
   2. namespace ouvert à l'écriture   5. mode dry-run
   3. plan + essai à blanc Kubernetes 6. exécution + ligne d'audit avec l'état d'avant
+
+Toute lecture ou écriture passe d'abord par la limite de débit du client. Une lecture
+rend une réponse bornée (nombre d'objets, octets) qui dit si elle a été tronquée.
 """
 
 from collections.abc import Callable
@@ -15,6 +18,7 @@ from ..errors import InvalidRequestError, NamespaceNotAllowedError, NotFoundErro
 from ..kube.gateway import KubeGateway
 from ..registry import ALLOWLIST, Level, require
 from . import audit as au
+from . import limits
 from .confirmation import ConfirmationStore
 
 
@@ -54,6 +58,7 @@ class Guard:
         self.gw = gw
         self.audit = audit
         self.confirmations = confirmations
+        self.rate = limits.RateLimiter(settings.rate_limit_per_minute)
         self.actions: dict[str, WriteAction] = {}
 
     def register(self, action: WriteAction) -> None:
@@ -65,7 +70,9 @@ class Guard:
     def read(self, tool: str, args: dict[str, Any], fn: Callable[[], Any]) -> Any:
         try:
             require(tool, Level.READ)
-            result = fn()
+            self._throttle()
+            with limits.reading() as call:
+                result = fn()
         except OpsError as exc:
             self.audit.record(
                 tool, self._level(tool), args, au.REFUSED, error=exc.code, detail=str(exc)
@@ -74,13 +81,21 @@ class Guard:
         except Exception as exc:
             self.audit.record(tool, self._level(tool), args, au.ERROR, detail=repr(exc))
             raise
-        self.audit.record(tool, Level.READ, args, au.OK)
+        result, cut = limits.bound_result(
+            result, self.settings.max_items, self.settings.max_response_bytes
+        )
+        notes = call.notes + cut
+        if notes:
+            result = result | {"truncated": True, "truncated_detail": notes}
+            limits.TRUNCATIONS.labels(tool=tool).inc()
+        self.audit.record(tool, Level.READ, args, au.OK, truncated=True if notes else None)
         return result
 
     # --- écriture, temps 1 : le plan ---------------------------------------------
 
     def plan_write(self, tool: str, args: dict[str, Any], **audit_extra: Any) -> dict[str, Any]:
         try:
+            self._throttle()
             plan = self._plan(tool, args)
         except OpsError as exc:
             self.audit.record(
@@ -137,6 +152,7 @@ class Guard:
 
     def confirm(self, token: str) -> dict[str, Any]:
         try:
+            self._throttle()
             pending = self.confirmations.consume(token)
         except OpsError as exc:
             self.audit.record(
@@ -202,6 +218,9 @@ class Guard:
         }
 
     # --- interne -----------------------------------------------------------------
+
+    def _throttle(self) -> None:
+        self.rate.check(limits.CLIENT.get() or limits.ACTOR.get() or self.settings.actor)
 
     def _plan(self, tool: str, args: dict[str, Any]) -> Plan:
         require(tool, Level.WRITE)

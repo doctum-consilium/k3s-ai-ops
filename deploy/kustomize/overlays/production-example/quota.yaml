@@ -1,0 +1,36 @@
+# Plafond du namespace : même une erreur de manifeste ne peut pas réserver plus.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: k3s-ai-ops
+  namespace: k3s-ai-ops
+spec:
+  hard:
+    pods: "2"
+    requests.cpu: 100m
+    requests.memory: 256Mi
+    limits.cpu: 500m
+    limits.memory: 384Mi
+    persistentvolumeclaims: "0"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+---
+# Tout conteneur du namespace reçoit des requests et des limits, et ne peut pas
+# dépasser le maximum.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: k3s-ai-ops
+  namespace: k3s-ai-ops
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 25m
+        memory: 96Mi
+      default:
+        cpu: 250m
+        memory: 192Mi
+      max:
+        cpu: 250m
+        memory: 192Mi

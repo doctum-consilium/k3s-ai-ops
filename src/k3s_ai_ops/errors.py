@@ -31,3 +31,27 @@ class InvalidRequestError(OpsError):
 
 class NotFoundError(OpsError):
     code = "introuvable"
+
+
+class LogsNotAllowedError(OpsError):
+    """Logs demandés dans un namespace absent de LOG_NAMESPACES."""
+
+    code = "logs_refuses"
+
+
+class RateLimitedError(OpsError):
+    """Trop d'appels d'outils pour ce client."""
+
+    code = "debit_depasse"
+
+
+class BusyError(OpsError):
+    """Trop d'appels simultanés vers l'API Kubernetes."""
+
+    code = "serveur_occupe"
+
+
+class ApiUnavailableError(OpsError):
+    """L'API Kubernetes n'a pas répondu dans le délai."""
+
+    code = "api_indisponible"

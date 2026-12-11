@@ -1,6 +1,6 @@
 [project]
 name = "k3s-ai-ops"
-version = "0.1.0"
+version = "0.2.0"
 description = "Assistant IA d'exploitation k3s : serveur MCP de diagnostic, d'optimisation et d'audit de sécurité, avec garde-fous."
 readme = "README.md"
 license = "MIT"
@@ -44,4 +44,7 @@ ignore = ["S101", "E501"]
 testpaths = ["tests/unit"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["e2e: tests contre un vrai cluster k3d"]
+markers = [
+    "e2e: tests contre un vrai cluster k3d",
+    "e2e_readonly: tests contre le cluster k3d rebasculé en lecture seule",
+]
