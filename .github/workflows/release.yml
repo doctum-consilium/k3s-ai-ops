@@ -48,7 +48,7 @@ jobs:
             org.opencontainers.image.licenses=MIT
           sbom: true
       - name: Trivy, échec sur HIGH ou CRITICAL corrigeable
-        uses: aquasecurity/trivy-action@0.29.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
           scanners: vuln
