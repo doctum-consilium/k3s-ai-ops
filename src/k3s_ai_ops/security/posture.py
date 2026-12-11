@@ -137,9 +137,11 @@ def audit(gw: KubeGateway, namespace: str | None = None) -> dict[str, Any]:
     """Audit d'un namespace, ou de tous sauf les namespaces système."""
     if namespace:
         namespaces = [namespace]
+        pods = gw.list_pods(namespace)
     else:
         namespaces = [n for n in gw.list_namespaces() if n not in SYSTEM_NAMESPACES]
-    pods = [p for n in namespaces for p in gw.list_pods(n)]
+        # Une seule liste paginée pour tout le cluster, plutôt qu'une par namespace.
+        pods = [p for p in gw.list_pods(None) if p.namespace in set(namespaces)]
     with_pods = sorted({p.namespace for p in pods})
     issues = (
         check_pods(pods)

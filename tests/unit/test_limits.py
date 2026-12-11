@@ -173,6 +173,13 @@ def test_diagnosis_reads_logs_of_a_few_pods_only(kube):
     assert len(reads) <= 10
 
 
+def test_cluster_wide_audit_lists_pods_once_not_once_per_namespace(kube):
+    kube.namespaces += [f"equipe-{i}" for i in range(50)]
+    calls = count_calls(kube, "list_pods")
+    make(kube).audit_security()
+    assert calls == [(None,)]
+
+
 # --- cache --------------------------------------------------------------------------------
 
 
