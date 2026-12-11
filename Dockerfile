@@ -1,5 +1,5 @@
 # Construction : dépendances figées par uv.lock, sans outils de développement.
-FROM python:3.12-slim AS build
+FROM python:3.13-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.11.14 /uv /bin/uv
 ENV UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 WORKDIR /app
@@ -10,7 +10,7 @@ RUN uv sync --frozen --no-dev --no-editable
 
 # Exécution : utilisateur non root, rien d'autre que l'environnement Python.
 # Le serveur n'écrit rien sur disque : la racine peut être montée en lecture seule.
-FROM python:3.12-slim
+FROM python:3.13-slim
 # Correctifs de sécurité du système parus depuis la publication de l'image de base.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
