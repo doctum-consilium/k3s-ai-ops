@@ -21,7 +21,7 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Le tag doit être la version du projet
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)"

@@ -17,7 +17,7 @@ jobs:
     name: Lint et tests unitaires
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --frozen
       - run: uv run ruff check .
@@ -30,7 +30,7 @@ jobs:
     name: Dépendances sans faille connue
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
       - name: Exporter les dépendances figées
         run: uv export --frozen --no-dev --no-emit-project --format requirements-txt -o requirements.txt
@@ -41,7 +41,7 @@ jobs:
     name: Image, failles et SBOM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Construire l'image
         run: docker build -t k3s-ai-ops:ci .
       - name: Le serveur démarre sur une racine en lecture seule
@@ -75,7 +75,7 @@ jobs:
     name: Politiques OPA
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Installer opa
         run: |
           curl -fsSL -o opa https://openpolicyagent.org/downloads/v1.23.2/opa_linux_amd64_static
@@ -90,7 +90,7 @@ jobs:
       KUBECONFIG: ${{ github.workspace }}/.kube/demo.yaml
       MCP_URL: http://localhost:8080/mcp
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --frozen
       - name: Installer k3d
