@@ -227,3 +227,31 @@ def test_production_token_comes_from_a_secret_that_is_not_in_the_repository(prod
 
 def test_production_example_names_no_real_registry(production):
     assert container(production)["image"].startswith("registry.example/")
+
+
+def test_the_overlay_tested_on_k3d_is_the_production_one(production):
+    """Le bout en bout en lecture seule prouve l'overlay de production : l'overlay k3d
+    n'en change que l'image, le pool de nœuds, la plage des nœuds et le débit des tests."""
+    k3d = render("overlays/k3d-readonly")
+    ours = [
+        d
+        for d in k3d
+        if d["metadata"].get("namespace") != "demo" and "demo" not in d["metadata"]["name"]
+    ]
+    assert [(d["kind"], d["metadata"]["name"]) for d in ours] == [
+        (d["kind"], d["metadata"]["name"]) for d in production
+    ]
+
+    def normalized(documents: list[dict]) -> list[dict]:
+        documents = yaml.safe_load(yaml.safe_dump(documents))  # copie
+        pod = server(documents)["spec"]["template"]["spec"]
+        pod["nodeSelector"] = "…"
+        pod["containers"][0]["image"] = "…"
+        pod["containers"][0]["env"] = [
+            e for e in pod["containers"][0]["env"] if e["name"] != "RATE_LIMIT_PER_MINUTE"
+        ]
+        (policy,) = of_kind(documents, "NetworkPolicy")
+        policy["spec"]["egress"][2]["to"][0]["ipBlock"]["cidr"] = "…"
+        return documents
+
+    assert normalized(ours) == normalized(production)
