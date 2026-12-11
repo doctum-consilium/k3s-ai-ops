@@ -1,0 +1,18 @@
+# Exemple de déploiement sur un cluster k3s de production partagé :
+# un seul exemplaire, en lecture seule, qui ne peut ni gêner les autres charges
+# ni lire de Secret. Toutes les valeurs marquées « à adapter » sont des exemples.
+# Mode d'emploi : docs/PRODUCTION.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - priorityclass.yaml
+  - quota.yaml
+images:
+  - name: k3s-ai-ops
+    newName: registry.example/k3s-ai-ops # à adapter : votre registre
+    newTag: "0.2.0"
+patches:
+  - path: patch-deployment.yaml
+  - path: patch-node-selector.yaml
+  - path: patch-networkpolicy.yaml

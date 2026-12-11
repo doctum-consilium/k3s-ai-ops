@@ -1,5 +1,5 @@
-# Le serveur n'a pas d'authentification HTTP : on ne le joint que depuis son
-# propre namespace, ou par `kubectl port-forward`.
+# Le serveur ne se joint que depuis son propre namespace, ou par
+# `kubectl port-forward`. L'overlay de production ferme aussi la sortie.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

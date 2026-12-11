@@ -1,0 +1,10 @@
+# Priorité plus basse que toute charge du cluster (défaut : 0). Si un nœud manque de
+# place, c'est ce pod qui part le premier, et il ne déloge jamais personne.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: k3s-ai-ops-low
+value: -100
+globalDefault: false
+preemptionPolicy: Never
+description: "Outil d'exploitation k3s-ai-ops : cède la place à toute autre charge."

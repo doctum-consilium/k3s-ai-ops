@@ -1,0 +1,39 @@
+# L'overlay de production, tel quel, sur le cluster k3d de démonstration : sert au
+# test de bout en bout en lecture seule (tests/e2e/test_readonly.py).
+# Seuls changent : l'image locale, le pool de nœuds et la plage d'adresses des nœuds.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../production-example
+  - ../../../demo
+images:
+  - name: registry.example/k3s-ai-ops
+    newName: k3s-ai-ops
+    newTag: dev
+patches:
+  - target:
+      kind: Deployment
+      name: k3s-ai-ops
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: k3s-ai-ops
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              pool: general
+            containers:
+              - name: server
+                env:
+                  # Les tests de bout en bout enchaînent les appels sans pause.
+                  - name: RATE_LIMIT_PER_MINUTE
+                    value: "1200"
+  - target:
+      kind: NetworkPolicy
+      name: k3s-ai-ops-default
+    patch: |-
+      - op: replace
+        path: /spec/egress/2/to/0/ipBlock/cidr
+        value: 172.16.0.0/12

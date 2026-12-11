@@ -1,0 +1,46 @@
+# Politique fermée. Entrée : un seul namespace, celui du proxy d'authentification ou
+# de l'outil qui parle au serveur (`kubectl port-forward` passe par le kubelet et
+# reste possible). Sortie : le DNS du cluster et l'API Kubernetes, rien d'autre.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: k3s-ai-ops-default
+  namespace: k3s-ai-ops
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: acces-outils # à adapter
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # API Kubernetes : l'adresse du Service `kubernetes` (10.43.0.1 par défaut sur
+    # k3s) et, après traduction d'adresse, les nœuds serveurs sur le port 6443.
+    - to:
+        - ipBlock:
+            cidr: 10.43.0.1/32
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.0/24 # à adapter : plage des nœuds serveurs k3s
+      ports:
+        - protocol: TCP
+          port: 6443

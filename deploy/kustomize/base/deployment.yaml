@@ -6,7 +6,8 @@ metadata:
   labels:
     app.kubernetes.io/name: k3s-ai-ops
 spec:
-  # Un seul réplica : les jetons de confirmation vivent en mémoire.
+  # Un seul réplica : les jetons de confirmation, le cache et les limites de débit
+  # vivent en mémoire.
   replicas: 1
   strategy:
     type: Recreate
@@ -19,9 +20,11 @@ spec:
         app.kubernetes.io/name: k3s-ai-ops
     spec:
       serviceAccountName: k3s-ai-ops
+      terminationGracePeriodSeconds: 20
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+        runAsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -36,14 +39,26 @@ spec:
               value: real
             - name: DRY_RUN
               value: "false"
-            # Vide = aucune écriture nulle part. L'overlay ouvre les namespaces voulus.
+            # Vide = lecture seule : aucun outil d'écriture n'est exposé.
             - name: WRITE_NAMESPACES
+              value: ""
+            # Vide = tous les namespaces sont lisibles, sauf ceux de DENY_NAMESPACES.
+            - name: READ_NAMESPACES
+              value: ""
+            - name: DENY_NAMESPACES
+              value: ""
+            # Vide = aucun log lisible. Chaque namespace listé demande aussi un
+            # RoleBinding vers le ClusterRole k3s-ai-ops-logs.
+            - name: LOG_NAMESPACES
               value: ""
             - name: ALLOWED_HOSTS
               value: "k3s-ai-ops.k3s-ai-ops.svc:*,k3s-ai-ops.k3s-ai-ops.svc.cluster.local:*"
+          # Racine en lecture seule, non root, aucune capacité : le serveur n'écrit
+          # rien sur disque, son audit et ses journaux sortent sur la sortie du pod.
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            runAsNonRoot: true
             capabilities:
               drop: ["ALL"]
           resources:
@@ -51,19 +66,25 @@ spec:
               cpu: 50m
               memory: 128Mi
             limits:
+              cpu: 500m
               memory: 256Mi
-          readinessProbe:
+          startupProbe:
             httpGet:
               path: /healthz
               port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          # Prêt = l'API Kubernetes répond. Vivant = le processus répond.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /healthz
               port: http
-            initialDelaySeconds: 10
-          volumeMounts:
-            - name: audit
-              mountPath: /var/log/k3s-ai-ops
-      volumes:
-        - name: audit
-          emptyDir: {}
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3

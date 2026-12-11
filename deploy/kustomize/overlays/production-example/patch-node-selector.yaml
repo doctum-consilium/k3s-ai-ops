@@ -1,0 +1,11 @@
+# À adapter : le label du pool de nœuds qui accueille les outils d'exploitation.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k3s-ai-ops
+  namespace: k3s-ai-ops
+spec:
+  template:
+    spec:
+      nodeSelector:
+        pool: outils

@@ -9,7 +9,9 @@ from k3s_ai_ops.security import gatekeeper, netpol, posture
 
 from .test_optimization import confirm
 
-RBAC = Path(__file__).parents[2] / "deploy/kustomize/base/rbac.yaml"
+KUSTOMIZE = Path(__file__).parents[2] / "deploy/kustomize"
+# Lecture (base) et écriture (incluse par les seuls overlays qui ouvrent l'écriture).
+RBAC_FILES = (KUSTOMIZE / "base/rbac.yaml", KUSTOMIZE / "write/rbac-write.yaml")
 
 
 def codes(issues) -> list[str]:
@@ -171,8 +173,12 @@ def test_gatekeeper_enforcement_is_validated():
 # --- RBAC du serveur lui-même -----------------------------------------------------------------------
 
 
+def rbac_documents() -> list[dict]:
+    return [d for f in RBAC_FILES for d in yaml.safe_load_all(f.read_text()) if d]
+
+
 def rbac_rules() -> list[tuple[str, dict]]:
-    documents = [d for d in yaml.safe_load_all(RBAC.read_text()) if d]
+    documents = rbac_documents()
     return [(d["metadata"]["name"], rule) for d in documents for rule in d.get("rules", [])]
 
 
@@ -200,7 +206,7 @@ def test_write_role_is_limited_to_patch_and_create():
 
 
 def test_write_rights_are_bound_per_namespace_not_cluster_wide():
-    documents = [d for d in yaml.safe_load_all(RBAC.read_text()) if d]
+    documents = rbac_documents()
     cluster_bindings = [d for d in documents if d["kind"] == "ClusterRoleBinding"]
     assert [b["roleRef"]["name"] for b in cluster_bindings] == ["k3s-ai-ops-read"]
 
