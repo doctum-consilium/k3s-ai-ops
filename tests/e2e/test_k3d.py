@@ -61,10 +61,18 @@ async def test_server_exposes_exactly_the_allowlist():
 
 
 async def test_diagnosis_finds_the_planted_failures():
+    wanted = {"CRASH_LOOP", "OOM_KILLED", "PENDING_UNSCHEDULABLE"}
+    found: set[str] = set()
     async with Client(MCP_URL) as client:
-        report = await call(client, "diagnose_namespace", namespace="demo")
-    found = {f["code"] for f in report["findings"]}
-    assert {"CRASH_LOOP", "OOM_KILLED", "PENDING_UNSCHEDULABLE"} <= found
+        # Une panne en boucle ne se voit qu'après deux redémarrages : sur une machine
+        # rapide, le test arrivait parfois avant. On attend donc l'état voulu, 3 min au plus.
+        for _ in range(36):
+            report = await call(client, "diagnose_namespace", namespace="demo")
+            found = {f["code"] for f in report["findings"]}
+            if wanted <= found:
+                break
+            await asyncio.sleep(5)
+    assert wanted <= found
     assert any("DATABASE_URL" in logs for logs in report["logs"].values())
 
 
