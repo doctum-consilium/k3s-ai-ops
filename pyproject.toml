@@ -1,6 +1,6 @@
 [project]
 name = "k3s-ai-ops"
-version = "0.1.0"
+version = "0.2.0"
 description = "Assistant IA d'exploitation k3s : serveur MCP de diagnostic, d'optimisation et d'audit de sécurité, avec garde-fous."
 readme = "README.md"
 license = "MIT"
