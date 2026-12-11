@@ -49,3 +49,9 @@ def require(tool: str, level: Level) -> None:
         raise ToolNotAllowedError(
             f"Outil « {tool} » autorisé au niveau « {actual} », pas « {level} »."
         )
+
+
+def exposed_tools(write_tools: bool) -> list[str]:
+    """Outils que le serveur présente. Sans écriture possible, ni les outils d'écriture
+    ni la confirmation ne sont présentés : le modèle ne les voit pas."""
+    return [name for name, level in ALLOWLIST.items() if write_tools or level is Level.READ]
