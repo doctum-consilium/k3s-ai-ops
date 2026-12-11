@@ -3,12 +3,13 @@
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from ..errors import OpsError
+from ..errors import LogsNotAllowedError, OpsError
 from ..kube.gateway import Container, KubeGateway, Node, Pod
 
 CRITICAL = "critique"
 WARNING = "avertissement"
 CRASH_LOOP_MIN_RESTARTS = 2
+MAX_PODS_WITH_LOGS = 5  # chaque pod en panne coûte jusqu'à deux lectures de logs
 # Réponse du kubelet quand les logs du lancement précédent ont déjà été purgés.
 _LOGS_GONE = "unable to retrieve container logs"
 
@@ -117,11 +118,21 @@ def diagnose(gw: KubeGateway, namespace: str) -> dict[str, Any]:
     pods = gw.list_pods(namespace)
     findings = detect_pod_issues(pods) + detect_node_issues(gw.list_nodes())
 
-    logs = {}
+    logs: dict[str, str] = {}
+    logs_note = None
     for finding in findings:
         if finding.code in ("CRASH_LOOP", "OOM_KILLED"):
             pod = finding.target.rsplit("/", 1)[1]
-            logs[pod] = _last_logs(gw, namespace, pod)
+            if pod in logs:
+                continue
+            if len(logs) >= MAX_PODS_WITH_LOGS:
+                logs_note = f"Logs lus pour {MAX_PODS_WITH_LOGS} pods en panne au plus."
+                break
+            try:
+                logs[pod] = _last_logs(gw, namespace, pod)
+            except LogsNotAllowedError as exc:
+                logs_note = str(exc)
+                break
 
     warnings = sorted(
         (e for e in gw.list_events(namespace) if e.type == "Warning"),
@@ -134,6 +145,7 @@ def diagnose(gw: KubeGateway, namespace: str) -> dict[str, Any]:
         "healthy": not findings,
         "findings": [asdict(f) for f in findings],
         "logs": logs,
+        "logs_note": logs_note,
         "warning_events": [asdict(e) for e in warnings],
     }
 
@@ -142,6 +154,8 @@ def _last_logs(gw: KubeGateway, namespace: str, pod: str) -> str:
     for previous in (True, False):  # le lancement précédent dit pourquoi le conteneur est mort
         try:
             text = gw.get_logs(namespace, pod, tail=20, previous=previous)
+        except LogsNotAllowedError:
+            raise
         except OpsError:
             continue
         if text.strip() and not text.startswith(_LOGS_GONE):

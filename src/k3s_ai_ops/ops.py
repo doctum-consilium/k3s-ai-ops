@@ -2,7 +2,7 @@
 et passe par le garde (liste blanche, confirmation, dry-run, audit)."""
 
 from dataclasses import asdict
-from typing import Any
+from typing import Any, TextIO
 
 from .config import Settings
 from .diagnostic.detectors import diagnose
@@ -10,18 +10,21 @@ from .guardrails.audit import AuditLog
 from .guardrails.confirmation import ConfirmationStore
 from .guardrails.guard import Guard
 from .kube.gateway import KubeGateway
+from .kube.governed import GovernedKube
 from .optimization.actions import ApplyResources, MoveToNodePool, RestartWorkload, ScaleWorkload
 from .optimization.recommend import recommend
 from .security import gatekeeper, netpol, posture
 
 
 class Ops:
-    def __init__(self, settings: Settings, gw: KubeGateway):
+    def __init__(self, settings: Settings, gw: KubeGateway, audit_stream: TextIO | None = None):
         self.settings = settings
-        self.gw = gw
-        self.audit = AuditLog(settings.audit_log_path, settings.actor)
+        # Les modules métier ne voient que la passerelle gouvernée : périmètre, cache,
+        # concurrence, masquage des logs.
+        self.gw = GovernedKube(gw, settings)
+        self.audit = AuditLog(settings.audit_log_path, settings.actor, audit_stream)
         self.guard = Guard(
-            settings, gw, self.audit, ConfirmationStore(settings.confirmation_ttl_seconds)
+            settings, self.gw, self.audit, ConfirmationStore(settings.confirmation_ttl_seconds)
         )
         for action in (
             ScaleWorkload(settings.max_replicas),
@@ -61,7 +64,7 @@ class Ops:
             "tail": tail,
             "previous": previous,
         }
-        tail = max(1, min(tail, 500))
+        tail = max(1, min(tail, self.settings.log_max_lines))
         return self.guard.read(
             "get_logs",
             args,
@@ -196,11 +199,18 @@ class Ops:
         return self.guard.confirm(token)
 
 
-def build_ops(settings: Settings) -> Ops:
+def build_ops(settings: Settings, audit_stream: TextIO | None = None) -> Ops:
     if settings.kube_mode == "fake":
         from .kube.fake import demo_cluster
 
-        return Ops(settings, demo_cluster())
+        return Ops(settings, demo_cluster(), audit_stream)
     from .kube.real import RealKube
 
-    return Ops(settings, RealKube(settings.prometheus_url))
+    kube = RealKube(
+        settings.prometheus_url,
+        timeout=settings.kube_timeout_seconds,
+        page_size=settings.kube_page_size,
+        max_objects=settings.kube_max_objects,
+        max_connections=settings.kube_max_concurrency,
+    )
+    return Ops(settings, kube, audit_stream)

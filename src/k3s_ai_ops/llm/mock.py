@@ -56,6 +56,8 @@ def summarize(tool: str, result: dict[str, Any]) -> str:
         for pod, logs in result["logs"].items():
             if logs.strip():
                 lines.append(f"- Dernière ligne de logs de {pod} : {logs.strip().splitlines()[-1]}")
+        if result.get("logs_note"):
+            lines.append(f"- Logs non lus : {result['logs_note']}")
         return "\n".join(lines)
     if tool == "audit_security":
         lines = [f"Audit de sécurité : {len(result['issues'])} constat(s)."]

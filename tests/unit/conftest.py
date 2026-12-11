@@ -16,6 +16,9 @@ def settings(tmp_path) -> Settings:
         kube_mode="fake",
         llm_mode="mock",
         write_namespaces="demo",
+        log_namespaces="demo",
+        cache_ttl_seconds=0,
+        rate_limit_per_minute=0,
         audit_log_path=tmp_path / "audit.jsonl",
         dry_run=False,
     )
