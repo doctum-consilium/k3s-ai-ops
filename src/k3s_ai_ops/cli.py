@@ -7,7 +7,9 @@ import os
 import sys
 from typing import Any
 
+import httpx2
 from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 
 from . import logs
 from .config import Settings
@@ -62,8 +64,18 @@ async def handle(agent: Agent, question: str, confirm: str) -> Turn:
     return turn
 
 
+def remote(url: str, token: str = "") -> Any:
+    """Cible d'un client MCP distant ; avec un jeton, chaque requête porte l'en-tête Bearer."""
+    if not token:
+        return url
+    http = httpx2.AsyncClient(
+        headers={"Authorization": f"Bearer {token}"}, timeout=httpx2.Timeout(30, read=300)
+    )
+    return streamable_http_client(url, http_client=http)
+
+
 async def run_agent(settings: Settings, url: str | None, questions: list[str] | None, confirm: str):
-    target: Any = url or build_server(build_ops(settings))
+    target: Any = remote(url, settings.mcp_auth_token) if url else build_server(build_ops(settings))
     async with Client(target) as client:
         agent = Agent(build_llm(settings), client)
         if questions is not None:
