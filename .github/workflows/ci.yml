@@ -22,7 +22,54 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      # Les tests des manifestes rendent les overlays avec « kubectl kustomize », hors ligne.
+      - run: kubectl version --client
       - run: uv run pytest -q
+
+  dependencies:
+    name: Dépendances sans faille connue
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Exporter les dépendances figées
+        run: uv export --frozen --no-dev --no-emit-project --format requirements-txt -o requirements.txt
+      - name: pip-audit
+        run: uvx pip-audit -r requirements.txt --require-hashes --disable-pip
+
+  image:
+    name: Image, failles et SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire l'image
+        run: docker build -t k3s-ai-ops:ci .
+      - name: Le serveur démarre sur une racine en lecture seule
+        run: |
+          docker run -d --name essai --read-only --cap-drop ALL --user 10001 \
+            -e KUBE_MODE=fake -p 8080:8080 k3s-ai-ops:ci
+          for _ in $(seq 1 30); do curl -sf http://localhost:8080/readyz && break; sleep 1; done
+          curl -sf http://localhost:8080/version
+          docker rm -f essai
+      - name: Trivy, échec sur HIGH ou CRITICAL corrigeable
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: k3s-ai-ops:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: k3s-ai-ops:ci
+          scan-type: image
+          format: cyclonedx
+          output: sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
 
   policies:
     name: Politiques OPA
@@ -50,11 +97,20 @@ jobs:
         run: curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | TAG=v5.9.0 bash
       - name: Cluster, image et déploiement
         run: ./scripts/demo-k3d.sh up
-      - name: Tests de bout en bout
+      - name: Tests de bout en bout, écriture ouverte dans « demo »
+        run: |
+          kubectl -n k3s-ai-ops port-forward svc/k3s-ai-ops 8080:8080 >/dev/null 2>&1 &
+          echo $! > port-forward.pid
+          sleep 3
+          uv run pytest tests/e2e -m e2e -q
+          kill "$(cat port-forward.pid)"
+      - name: Bascule sur l'overlay de production, en lecture seule
+        run: ./scripts/demo-k3d.sh readonly
+      - name: Tests de bout en bout, lecture seule
         run: |
           kubectl -n k3s-ai-ops port-forward svc/k3s-ai-ops 8080:8080 >/dev/null 2>&1 &
           sleep 3
-          uv run pytest tests/e2e -m e2e -q
+          uv run pytest tests/e2e -m e2e_readonly -q
       - name: État du cluster en cas d'échec
         if: failure()
         run: |
