@@ -20,7 +20,12 @@ dependencies = [
 k3s-ai-ops = "k3s_ai_ops.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
+dev = [
+    "hatchling>=1.33.0",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
 
 [build-system]
 requires = ["hatchling"]

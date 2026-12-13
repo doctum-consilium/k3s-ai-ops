@@ -17,6 +17,8 @@ Début d'industrialisation : le serveur peut tourner en lecture seule sur un clu
 - `/readyz` (l'API Kubernetes répond) et `/version` ; métriques de durée, de refus et de troncature ; journaux JSON.
 - Overlay `deploy/kustomize/overlays/production-example` : priorité basse, quota, réseau fermé.
 - CI : `pip-audit`, Trivy, SBOM ; publication de l'image sur GHCR par tag, avec attestation de provenance.
+- Tableau de bord web en lecture seule, servi à `/` : nœuds, diagnostic, audit de sécurité, recommandations, garde-fous actifs, journal d'audit. Son API (`/ui/api/...`, GET seulement) passe par les garde-fous des outils, n'a aucune route d'écriture et ne lit aucun log. En-têtes de sécurité, dont une Content-Security-Policy `default-src 'self'`.
+- Outil de lecture `list_namespaces` : les namespaces du périmètre de lecture.
 
 ### Changé
 
@@ -24,6 +26,7 @@ Début d'industrialisation : le serveur peut tourner en lecture seule sur un clu
 - **Le journal d'audit n'écrit plus de fichier par défaut.** Il sort sur la sortie standard du serveur HTTP (sortie d'erreur en transport stdio) et reste en mémoire (1 000 lignes). `AUDIT_LOG_PATH` rétablit le fichier.
 - Le ClusterRole d'écriture quitte la base kustomize pour `deploy/kustomize/write` : la base est en lecture seule.
 - La base kustomize ne monte plus de volume ; le conteneur a une limite CPU.
+- Sans namespace ouvert à l'écriture, le serveur expose 11 outils de lecture au lieu de 10 (`list_namespaces`).
 - `/healthz` rend aussi `read_only`. La sonde de disponibilité du pod passe à `/readyz`.
 
 ## [0.1.0] — 2026-12-10

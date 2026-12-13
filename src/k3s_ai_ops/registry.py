@@ -19,6 +19,7 @@ ALLOWLIST: dict[str, Level] = {
     # Diagnostic
     "list_pods": Level.READ,
     "list_nodes": Level.READ,
+    "list_namespaces": Level.READ,
     "get_logs": Level.READ,
     "get_events": Level.READ,
     "diagnose_namespace": Level.READ,
