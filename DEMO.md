@@ -38,7 +38,7 @@ On voit `crashy` en erreur, `leaky` en OOMKilled, `greedy` en Pending.
 
 ## 2. Diagnostic (45 s)
 
-> « Je demande à l'assistant ce qui ne va pas. Il n'a pas kubectl : il a 17 outils, pas un de plus. »
+> « Je demande à l'assistant ce qui ne va pas. Il n'a pas kubectl : il a 18 outils, pas un de plus. »
 
 ```bash
 ask "Pourquoi le namespace demo est-il en panne ?"

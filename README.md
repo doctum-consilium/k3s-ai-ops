@@ -4,9 +4,11 @@
 
 Un assistant IA d'exploitation pour k3s, qui ne peut rien casser sans votre accord.
 
-C'est un serveur MCP (Model Context Protocol : le protocole par lequel un assistant IA appelle des outils). Il donne à un assistant comme Claude Code 17 outils pour diagnostiquer un cluster, optimiser ses charges et auditer sa sécurité. Les outils qui modifient le cluster ne font rien au premier appel : ils rendent un plan, qu'un humain doit confirmer.
+C'est un serveur MCP (Model Context Protocol : le protocole par lequel un assistant IA appelle des outils). Il donne à un assistant comme Claude Code 18 outils pour diagnostiquer un cluster, optimiser ses charges et auditer sa sécurité. Les outils qui modifient le cluster ne font rien au premier appel : ils rendent un plan, qu'un humain doit confirmer.
 
 Il peut aussi tourner **en lecture seule sur un cluster de production partagé** : périmètre de lecture, logs fermés par défaut, charge bornée sur l'API Kubernetes, jeton d'accès. Voir [docs/PRODUCTION.md](docs/PRODUCTION.md).
+
+Le serveur HTTP sert aussi un [tableau de bord](#tableau-de-bord) en lecture seule : nœuds, diagnostic, audit de sécurité, recommandations, garde-fous actifs, journal d'audit.
 
 ## Le problème
 
@@ -18,7 +20,7 @@ Donner `kubectl` à un agent IA, c'est lui donner tous les droits de votre kubec
 
 | Domaine | Outils | Modifie le cluster ? |
 |---|---|---|
-| Diagnostic | `diagnose_namespace`, `list_pods`, `list_nodes`, `get_logs`, `get_events` | Non |
+| Diagnostic | `diagnose_namespace`, `list_pods`, `list_nodes`, `list_namespaces`, `get_logs`, `get_events` | Non |
 | Optimisation | `recommend_resources` | Non |
 | | `scale_workload`, `restart_workload`, `apply_resources`, `move_to_node_pool` | Oui, après confirmation |
 | Sécurité | `audit_security`, `generate_network_policy`, `generate_gatekeeper_policies` | Non |
@@ -31,7 +33,7 @@ Le diagnostic reconnaît : conteneur qui plante en boucle (CrashLoopBackOff), co
 
 L'audit de sécurité signale : conteneurs privilégiés, conteneurs root, images non épinglées (`:latest`), réseau du nœud partagé, absence de NetworkPolicy, ServiceAccount trop permissifs ou lisant les Secrets.
 
-Aucun outil ne supprime un objet, ne lit un Secret, ni n'ouvre un shell dans un pod. Les logs ne sont lisibles que dans les namespaces listés dans `LOG_NAMESPACES`, vide par défaut. Tant qu'aucun namespace n'est ouvert à l'écriture, seuls les 10 outils de lecture sont exposés.
+Aucun outil ne supprime un objet, ne lit un Secret, ni n'ouvre un shell dans un pod. Les logs ne sont lisibles que dans les namespaces listés dans `LOG_NAMESPACES`, vide par défaut. Tant qu'aucun namespace n'est ouvert à l'écriture, seuls les 11 outils de lecture sont exposés.
 
 ## Architecture
 
@@ -80,6 +82,7 @@ Tous les modules passent par une seule interface, `KubeGateway`. Elle a deux for
 | Réponses bornées | Au plus 100 objets par liste et 64 Ko par réponse. Une réponse coupée porte `truncated` et dit ce qui manque. | `test_lists_are_capped_and_marked_truncated`, `test_answers_are_bounded_in_bytes` |
 | Lecture seule franche | Sans namespace ouvert à l'écriture, aucun outil d'écriture n'est exposé, et la base kustomize ne contient aucun verbe d'écriture. | `test_read_only_server_exposes_no_write_tool`, `test_read_only_overlays_hold_no_write_verb` ; sur k3d : `tests/e2e/test_readonly.py` |
 | Jeton d'accès | Avec `MCP_AUTH_TOKEN`, tout sauf les sondes exige un jeton Bearer, comparé à temps constant. | `test_token_required_everywhere_but_the_probes`, `test_token_is_compared_in_constant_time` |
+| Tableau de bord en lecture | La page et son API n'ont aucune route d'écriture, même quand le serveur MCP expose les siennes, ne lisent aucun log, et passent par le périmètre, le débit, le cache et l'audit des outils. | `test_no_write_route_under_the_api_even_with_write_tools_exposed`, `test_dashboard_never_reads_nor_returns_logs`, `test_denied_namespace_is_refused_and_audited`, `test_every_api_call_leaves_one_audit_line` |
 | Conteneur durci | Racine en lecture seule, non root, aucune capacité, aucun volume, limites posées. | `test_container_is_locked_down_and_has_limits` ; sur k3d : `test_pod_runs_locked_down_with_the_production_envelope` |
 
 ## Démarrage en une commande
@@ -99,6 +102,40 @@ Sur un vrai cluster k3d jetable (il faut `docker`, `k3d`, `kubectl`, `uv`) :
 Le script crée le cluster, construit l'image, déploie le serveur et cinq charges volontairement défectueuses. Il ne modifie pas votre `~/.kube/config`, et refuse de parler à un cluster qui n'est pas k3d. Il affiche ensuite les deux commandes pour dialoguer avec l'agent. `./scripts/demo-k3d.sh readonly` rebascule le serveur sur l'overlay de production, en lecture seule. `./scripts/demo-k3d.sh down` supprime tout.
 
 Le scénario complet est dans [DEMO.md](DEMO.md).
+
+## Tableau de bord
+
+Le serveur HTTP sert une page à `/` : état des nœuds, diagnostic, audit de sécurité et recommandations de ressources d'un namespace choisi parmi les namespaces lisibles, encart « Garde-fous actifs » lu dans la configuration, et dernières lignes du journal d'audit. La page est faite de fichiers statiques embarqués dans le paquet (HTML, CSS, JavaScript sans framework), sans aucune ressource externe, en thème clair ou sombre selon le navigateur.
+
+L'essayer sans cluster, sur le faux cluster de la démo :
+
+```bash
+KUBE_MODE=fake PORT=8080 DENY_NAMESPACES=kube-system \
+  TRUSTED_USER_HEADER=X-Auth-Request-Email LOG_FORMAT=text \
+  uv run k3s-ai-ops serve --transport http
+# puis ouvrir http://127.0.0.1:8080/#demo
+```
+
+La page lit une API JSON sous `/ui/api/` :
+
+| Route (GET seulement) | Outil appelé |
+|---|---|
+| `/ui/api/guardrails` | aucun : configuration du serveur |
+| `/ui/api/namespaces` | `list_namespaces` |
+| `/ui/api/nodes` | `list_nodes` |
+| `/ui/api/namespaces/{namespace}/diagnostic` | `diagnose_namespace`, sans lecture de logs |
+| `/ui/api/namespaces/{namespace}/security` | `audit_security` |
+| `/ui/api/namespaces/{namespace}/resources` | `recommend_resources` |
+| `/ui/api/audit?limit=20` | `read_audit_log` |
+
+Ce que l'API garantit :
+
+- chaque route appelle un outil de lecture de la liste blanche par le même garde que le serveur MCP : périmètre de lecture, limite de débit, cache, réponses bornées, une ligne d'audit par appel ;
+- aucune route d'écriture, même avec `WRITE_NAMESPACES` ou `EXPOSE_WRITE_TOOLS=always` ; aucun log lu ni rendu, même dans un namespace de `LOG_NAMESPACES` ; aucun Secret, que la passerelle ne sait pas lire ;
+- `/` et `/ui/*` suivent les règles d'accès de `/mcp` : jeton Bearer si `MCP_AUTH_TOKEN` est posé, acteur lu dans `TRUSTED_USER_HEADER`, en-tête `Host` parmi `ALLOWED_HOSTS` ;
+- en-têtes de sécurité sur chaque réponse : `Content-Security-Policy: default-src 'self'` (ni script ni style en ligne), `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`.
+
+Un navigateur n'envoie pas de jeton Bearer : en production, la page se place derrière un proxy d'authentification. Voir [docs/PRODUCTION.md](docs/PRODUCTION.md#ouvrir-le-tableau-de-bord).
 
 ## Brancher un client MCP
 
@@ -170,12 +207,12 @@ Cluster et modèle :
 | `LLM_MODE` | `mock` | `live` : l'agent appelle `LLM_BASE_URL`. |
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Ollama local | Toute API compatible OpenAI : LiteLLM, Ollama, llama.cpp, API externe. |
 
-Points d'accès HTTP : `/mcp` (protocole MCP), `/healthz` (le processus répond), `/readyz` (l'API Kubernetes répond), `/version` (version, mode, outils exposés), `/metrics` (Prometheus).
+Points d'accès HTTP : `/mcp` (protocole MCP), `/healthz` (le processus répond), `/readyz` (l'API Kubernetes répond), `/version` (version, mode, outils exposés), `/metrics` (Prometheus), `/` et `/ui/*` ([tableau de bord](#tableau-de-bord)).
 
 ## Tests
 
 ```bash
-uv run ruff check . && uv run pytest                          # 225 tests unitaires
+uv run ruff check . && uv run pytest                          # 267 tests unitaires
 opa test --v0-compatible src/k3s_ai_ops/security/policies/    # 14 tests des politiques
 ./scripts/demo-k3d.sh up                                      # puis, avec le port-forward ouvert :
 uv run pytest tests/e2e -m e2e                                # 17 tests, écriture ouverte dans « demo »
@@ -193,6 +230,7 @@ Ce dépôt est un début d'industrialisation, pas un produit fini. Voici ce qu'i
 
 - **La confirmation dépend du client.** Avec l'agent fourni, le modèle ne peut pas confirmer seul. Avec un client MCP quelconque, `confirm_action` est un outil comme un autre : si le client l'autorise sans demander, le modèle peut enchaîner plan et confirmation. Prochaine étape : demander l'accord par l'élicitation MCP, c'est-à-dire une question posée par le serveur directement à l'humain. En lecture seule, la question ne se pose pas : l'outil n'existe pas.
 - **Authentification par jeton partagé.** `MCP_AUTH_TOKEN` dit qu'un appelant a le droit d'entrer, pas qui il est. L'identité par personne demande un proxy d'authentification devant le serveur (`TRUSTED_USER_HEADER`). Prochaine étape : OAuth 2.1, que le SDK MCP sait porter.
+- **Tableau de bord non essayé derrière un vrai proxy.** La page et son API sont testées en mémoire et sur le faux cluster. Le montage avec un proxy d'authentification et un Ingress est décrit, pas joué ; aucun test ne pilote un navigateur.
 - **Un seul réplica.** Jetons de confirmation, cache, limites de débit et journal vivent en mémoire. Un redémarrage du pod annule les plans en attente.
 - **Journal d'audit non persistant dans le pod.** Il sort sur la sortie standard : c'est à la collecte de logs du cluster de le garder. Le serveur ne garde que les 1 000 dernières lignes ; après un redémarrage, `rollback_action` ne retrouve plus les anciennes écritures.
 - **Le masquage des logs n'est pas exhaustif.** Il reconnaît des formes courantes de secrets. La vraie barrière est `LOG_NAMESPACES`.

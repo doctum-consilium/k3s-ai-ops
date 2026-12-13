@@ -81,7 +81,7 @@ Le journal d'audit ne contient ni jeton, ni contenu de logs : seulement l'outil,
 
 Avec `WRITE_NAMESPACES` vide :
 
-- le serveur n'expose que les 10 outils de lecture. `scale_workload`, `confirm_action` et les autres n'existent pas pour le modèle ;
+- le serveur n'expose que les 11 outils de lecture. `scale_workload`, `confirm_action` et les autres n'existent pas pour le modèle ;
 - la description du serveur dit au modèle de présenter les corrections comme des propositions ;
 - `/healthz` et `/version` rendent `"read_only": true` ;
 - la base kustomize ne contient aucun verbe d'écriture. Le ClusterRole d'écriture est dans `deploy/kustomize/write`, que cet overlay n'inclut pas.
@@ -153,6 +153,36 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/version             # 40
 curl -s -H "Authorization: Bearer $K3S_AI_OPS_TOKEN" localhost:8080/version # outils exposés
 ```
 
+## Ouvrir le tableau de bord
+
+Le serveur sert une page en lecture seule à `/`, et son API sous `/ui/api/` (voir le [README](../README.md#tableau-de-bord)). `/` et `/ui/*` suivent les règles de `/mcp` : jeton Bearer si `MCP_AUTH_TOKEN` est posé, acteur lu dans `TRUSTED_USER_HEADER`, en-tête `Host` connu.
+
+Par le tunnel `kubectl port-forward`, un navigateur n'envoie pas de jeton Bearer : avec l'overlay de production, la page répond 401. Le tunnel sert à vérifier avec `curl`, pas à consulter :
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/                              # 401
+curl -s -H "Authorization: Bearer $K3S_AI_OPS_TOKEN" localhost:8080/ui/api/guardrails # garde-fous actifs
+```
+
+Pour la consulter au navigateur, il faut un Ingress et un proxy d'authentification (oauth2-proxy par exemple). Les manifestes du dépôt n'en posent pas : c'est un choix de votre cluster. Ce qu'il faut régler, sans toucher à la base kustomize :
+
+1. **NetworkPolicy.** `patch-networkpolicy.yaml` n'admet en entrée qu'un namespace. Y mettre celui des pods qui ouvrent réellement la connexion vers le port 8080 : le contrôleur d'Ingress si le proxy ne fait que valider la session (`forwardAuth`, `auth_request`), le proxy lui-même s'il relaie les requêtes. Rien d'autre ne doit pouvoir joindre le serveur.
+2. **Identité.** Poser `TRUSTED_USER_HEADER` au nom de l'en-tête que le proxy transmet, par exemple `X-Auth-Request-Email`. L'adresse devient l'acteur de chaque ligne d'audit et la clé de la limite de débit. Vérifier que le proxy ou l'Ingress écrase cet en-tête quand un client l'envoie lui-même : sinon n'importe qui choisit son identité.
+3. **Nom d'hôte.** Ajouter le nom public à `ALLOWED_HOSTS`, par exemple `ops.example.invalid`. Sans lui, la page et `/mcp` répondent 421.
+4. **Jeton.** Si `MCP_AUTH_TOKEN` reste posé, l'Ingress doit ajouter `Authorization: Bearer …` aux requêtes qu'il transmet. Sinon, retirer le jeton revient à confier l'accès à la NetworkPolicy et au proxy : à décider en connaissance de cause.
+
+```yaml
+# Dans patch-deployment.yaml, à adapter.
+- name: TRUSTED_USER_HEADER
+  value: "X-Auth-Request-Email"
+- name: ALLOWED_HOSTS
+  value: "ops.example.invalid"
+```
+
+Une requête sans l'en-tête d'identité n'est pas refusée : son acteur est `inconnu`, comme sur `/mcp`. C'est le proxy qui refuse les personnes non connectées, et la NetworkPolicy qui empêche de le contourner.
+
+Ce que la page montre à toute personne que le proxy laisse passer : les nœuds, les constats des namespaces lisibles, les noms des namespaces interdits, et le journal d'audit avec les acteurs et les arguments des appels. Elle ne montre ni log ni Secret, et n'écrit rien, même si le serveur MCP est ouvert à l'écriture. Ce montage n'a pas été essayé sur un cluster.
+
 ## Ouvrir les logs d'un namespace
 
 Deux gestes, tous deux nécessaires. Le premier seul est refusé par le cluster, le second seul par le serveur.
@@ -180,7 +210,7 @@ Deux gestes, tous deux nécessaires. Le premier seul est refusé par le cluster,
 
 Aujourd'hui :
 
-- `MCP_AUTH_TOKEN` : un jeton partagé, exigé en `Authorization: Bearer` sur `/mcp`, `/metrics` et `/version`, comparé à temps constant. `/healthz` et `/readyz` restent ouverts pour les sondes du kubelet. Sans jeton ou avec un jeton faux : 401.
+- `MCP_AUTH_TOKEN` : un jeton partagé, exigé en `Authorization: Bearer` sur `/mcp`, `/metrics`, `/version` et le tableau de bord (`/`, `/ui/*`), comparé à temps constant. `/healthz` et `/readyz` restent ouverts pour les sondes du kubelet. Sans jeton ou avec un jeton faux : 401.
 - `TRUSTED_USER_HEADER` : si un proxy d'authentification est devant le serveur, le nom de l'en-tête qu'il pose (par exemple `X-Forwarded-User`). Sa valeur devient l'acteur de chaque ligne d'audit, et la clé de la limite de débit. **Cet en-tête n'a de valeur que si seul le proxy peut joindre le serveur** : c'est la NetworkPolicy qui le garantit (un seul namespace en entrée). Ne le posez pas si des clients joignent le serveur par `port-forward`, car ils pourraient écrire l'en-tête eux-mêmes.
 
 Un jeton partagé ne dit pas qui appelle. La suite prévue est OAuth 2.1, que le SDK MCP sait porter côté serveur de ressources : le serveur déclare son émetteur, vérifie le jeton d'accès de chaque requête, et l'acteur de l'audit devient le sujet du jeton. Ce n'est pas fait.
