@@ -16,6 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from . import dashboard
 from .config import Settings
 from .errors import OpsError, ToolNotAllowedError
 from .guardrails.limits import ACTOR, CLIENT, REFUSALS, TOOL_DURATION
@@ -61,6 +62,7 @@ def version() -> str:
 DESCRIPTIONS = {
     "list_pods": "Liste les pods d'un namespace (ou de tous) avec leur état.",
     "list_nodes": "Liste les nœuds : prêts ou non, pressions, labels, capacité.",
+    "list_namespaces": "Liste les namespaces lisibles : ceux du périmètre de lecture.",
     "get_logs": "Rend les dernières lignes de logs d'un pod, secrets masqués. Refusé hors des "
     "namespaces ouverts aux logs. previous=true : lancement précédent.",
     "get_events": "Liste les événements d'un namespace.",
@@ -172,12 +174,14 @@ async def _unauthorized(send: Any) -> None:
 
 
 def build_http_app(ops: Ops, settings: Settings) -> FastAPI:
-    """Appli HTTP : /mcp (protocole MCP), /healthz, /readyz, /version, /metrics."""
+    """Appli HTTP : /mcp (protocole MCP), /healthz, /readyz, /version, /metrics, et le
+    tableau de bord en lecture (/, /ui/static, /ui/api)."""
     mcp = build_server(ops)
     extra_hosts = [h.strip() for h in settings.allowed_hosts.split(",") if h.strip()]
+    allowed_hosts = ["127.0.0.1:*", "localhost:*", *extra_hosts]
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=["127.0.0.1:*", "localhost:*", *extra_hosts],
+        allowed_hosts=allowed_hosts,
         allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
     )
     mcp_app = mcp.streamable_http_app(
@@ -201,6 +205,9 @@ def build_http_app(ops: Ops, settings: Settings) -> FastAPI:
 
     app = FastAPI(title="k3s-ai-ops", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(Gate, settings=settings)
+    # Ajouté après la porte, donc autour d'elle : un 401 du tableau de bord porte aussi
+    # les en-têtes de sécurité.
+    app.add_middleware(dashboard.SecurityHeaders)
 
     @app.get("/healthz")
     def healthz() -> dict[str, Any]:
@@ -233,5 +240,6 @@ def build_http_app(ops: Ops, settings: Settings) -> FastAPI:
     def metrics() -> Response:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
+    app.include_router(dashboard.build_router(ops, settings, version(), allowed_hosts))
     app.mount("/", mcp_app)
     return app

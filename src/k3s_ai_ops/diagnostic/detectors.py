@@ -113,14 +113,16 @@ def detect_node_issues(nodes: list[Node]) -> list[Finding]:
     return findings
 
 
-def diagnose(gw: KubeGateway, namespace: str) -> dict[str, Any]:
-    """Vue d'ensemble d'un namespace : pannes, logs des pods en panne, événements d'alerte."""
+def diagnose(gw: KubeGateway, namespace: str, with_logs: bool = True) -> dict[str, Any]:
+    """Vue d'ensemble d'un namespace : pannes, logs des pods en panne, événements d'alerte.
+
+    `with_logs=False` : aucun log n'est demandé au cluster, même là où ils sont ouverts."""
     pods = gw.list_pods(namespace)
     findings = detect_pod_issues(pods) + detect_node_issues(gw.list_nodes())
 
     logs: dict[str, str] = {}
     logs_note = None
-    for finding in findings:
+    for finding in findings if with_logs else ():
         if finding.code in ("CRASH_LOOP", "OOM_KILLED"):
             pod = finding.target.rsplit("/", 1)[1]
             if pod in logs:

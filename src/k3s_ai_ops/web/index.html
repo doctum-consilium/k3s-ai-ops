@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title>k3s-ai-ops · tableau de bord</title>
+  <link rel="icon" href="ui/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="ui/static/app.css">
+  <script src="ui/static/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand">
+        <span class="brand-name">k3s-ai-ops</span>
+        <span class="brand-sub">Tableau de bord d'exploitation</span>
+      </div>
+      <div class="top-meta">
+        <span id="mode" class="pill" hidden></span>
+        <span id="version" class="muted"></span>
+        <span id="actor" class="muted"></span>
+        <button id="refresh" type="button">Actualiser</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <p id="notice" class="notice" role="alert" hidden></p>
+
+    <section class="card" aria-labelledby="t-guardrails">
+      <div class="card-head">
+        <h2 id="t-guardrails">Garde-fous actifs</h2>
+        <p class="muted">Ce que cette instance refuse, d'après sa configuration.</p>
+      </div>
+      <div id="guardrails" class="rules" aria-live="polite"></div>
+    </section>
+
+    <section class="card" aria-labelledby="t-nodes">
+      <div class="card-head">
+        <h2 id="t-nodes">Nœuds</h2>
+        <p id="nodes-summary" class="muted"></p>
+      </div>
+      <div id="nodes" aria-live="polite"></div>
+    </section>
+
+    <section class="card" aria-labelledby="t-namespace">
+      <div class="card-head">
+        <h2 id="t-namespace">Namespace</h2>
+        <label class="picker">
+          <span class="muted">Parmi les namespaces lisibles</span>
+          <select id="namespace" disabled></select>
+        </label>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Diagnostic</h3>
+          <p id="diagnostic-summary" class="muted"></p>
+        </div>
+        <div id="diagnostic" aria-live="polite"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Audit de sécurité</h3>
+          <p id="security-summary" class="muted"></p>
+        </div>
+        <div id="security" aria-live="polite"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Recommandations de ressources</h3>
+          <p id="resources-summary" class="muted"></p>
+        </div>
+        <div id="resources" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="t-audit">
+      <div class="card-head">
+        <h2 id="t-audit">Journal d'audit</h2>
+        <p class="muted">Les 20 derniers appels, lectures de cette page comprises.</p>
+      </div>
+      <div id="audit" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p class="muted">Lecture seule. Cette page ne modifie rien dans le cluster et n'affiche ni Secret ni log.</p>
+  </footer>
+
+  <noscript><p class="notice">Cette page a besoin de JavaScript pour lire l'API du serveur.</p></noscript>
+</body>
+</html>

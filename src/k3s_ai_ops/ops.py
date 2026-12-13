@@ -49,6 +49,11 @@ class Ops:
             "list_nodes", {}, lambda: {"nodes": [asdict(n) for n in self.gw.list_nodes()]}
         )
 
+    def list_namespaces(self) -> dict[str, Any]:
+        return self.guard.read(
+            "list_namespaces", {}, lambda: {"namespaces": self.gw.list_namespaces()}
+        )
+
     def get_logs(
         self,
         namespace: str,
